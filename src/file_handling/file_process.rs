@@ -236,10 +236,11 @@ fn save_tree_cancellable(
     passphrase: Passphrase<'_>,
     cancel: Option<&CancelToken>,
 ) -> Result<(), FileHandlingError> {
-    // The vault-wide invariant (ADR 0028): no two nodes share an id. Every write
-    // — autosave, import, re-key — funnels through this function, so one
-    // debug-only assertion covers them all and fails before anything is
-    // encrypted or written. Release builds pay nothing; a duplicate that slips
+    // The vault-wide invariant (ADR 0028): no two nodes share an id. Every save of
+    // an existing tree — autosave, import, re-key — funnels through this function,
+    // so one debug-only assertion covers them all and fails before anything is
+    // encrypted or written. `create_secret_file` writes a single fresh root, which
+    // cannot hold a duplicate. Release builds pay nothing; a duplicate that slips
     // through would self-heal on the next open.
     debug_assert!(
         root.ids_are_unique(),
@@ -567,12 +568,19 @@ mod tests {
         fs::write(path, &encrypted).unwrap();
     }
 
+    /// The panic hook is process-wide, so the test that swaps it must not run
+    /// beside another test whose genuine panic it would swallow.
+    static PANIC_HOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// The write chokepoint — every save, whatever the caller — must reject a
     /// duplicate-id root in debug builds, before anything is encrypted or
     /// written. This is the invariant's only backstop (ADR 0028).
     #[test]
     #[cfg(debug_assertions)]
     fn save_tree_asserts_unique_node_ids_before_writing() {
+        let _hook_guard = PANIC_HOOK_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("dup.age");
 

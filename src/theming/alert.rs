@@ -81,15 +81,22 @@ fn inner_width(area: Rect) -> u16 {
 /// How many rows `message` occupies when word-wrapped to `width` columns.
 ///
 /// This mirrors the greedy word wrap of [`Paragraph`], which cannot be asked
-/// directly (`Paragraph::line_count` is unstable in ratatui 0.28). Counting
-/// characters rather than display widths is enough for the alert copy, which is
-/// plain text; a `☃` would size the card one column wide, not clip a word.
+/// directly (`Paragraph::line_count` is unstable in ratatui 0.28). It counts
+/// characters rather than display widths and treats `\n` as a hard break, which
+/// is exact for the alert copy — plain sentences and ordinary paths. A wide glyph
+/// (`☃`) or a combining mark could size the card up to a column too narrow; it
+/// clips then, it cannot panic.
 fn message_rows(message: &str, width: u16) -> usize {
+    message.split('\n').map(|line| line_rows(line, width)).sum()
+}
+
+/// Rows for one line without a hard break.
+fn line_rows(line: &str, width: u16) -> usize {
     let width = usize::from(width.max(1));
     let mut rows = 1;
     let mut used = 0;
 
-    for word in message.split_whitespace() {
+    for word in line.split_whitespace() {
         let len = word.chars().count();
         let gap = usize::from(used > 0);
 
@@ -190,6 +197,8 @@ mod tests {
         assert_eq!(message_rows("aaaaaaaaaa bbbbbbbbbb", 10), 2);
         // A word wider than the card breaks into its own rows.
         assert_eq!(message_rows("abcdefghijkl", 5), 3);
+        // A hard break is its own row, not part of a wrapped line.
+        assert_eq!(message_rows("one\ntwo", 46), 2);
     }
 
     /// A notice longer than one line must wrap and grow the card instead of
