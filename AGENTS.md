@@ -98,3 +98,4 @@ map and cross-module data flow.
 - [0025 — Clipboard gateway](./docs/adr/0025-clipboard-gateway.md) — `arboard` on every platform with a command-line helper fallback, a process-wide keep-alive handle, and an honest copy verdict
 - [0026 — Deterministic mouse input](./docs/adr/0026-deterministic-mouse-input.md) — mouse capture owned by the app: a wheel tick is navigation, a click is hit-tested into the same `Action` its key produces
 - [0027 — No in-app network access](./docs/adr/0027-no-in-app-network-access.md) — `cretopass update` removed: the binary makes no network requests, updating is out of process
+- [0028 — Node id uniqueness](./docs/adr/0028-node-id-uniqueness.md) — a vault never holds two nodes with one id: import remints all ids, load heals duplicates keep-first and notifies, both clients heal

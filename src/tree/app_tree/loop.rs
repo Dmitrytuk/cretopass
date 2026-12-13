@@ -220,6 +220,10 @@ pub fn run_app<B: Backend>(
                             ExitPlan::UpToDate => break Ok(ExitStatus::Saved),
                             ExitPlan::Wait(generation) => generation,
                             ExitPlan::ResubmitThenWait => {
+                                debug_assert!(
+                                    state.root.ids_are_unique(),
+                                    "a committed tree must have unique node ids (ADR 0028)"
+                                );
                                 state.modified = false;
                                 worker.submit(state.root.clone())
                             }

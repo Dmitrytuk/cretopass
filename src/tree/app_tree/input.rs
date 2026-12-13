@@ -58,6 +58,10 @@ fn flush_autosave(
     };
     match autosave_action(state.modified, worker.is_running(), &state.save_state) {
         AutosaveAction::Submit => {
+            debug_assert!(
+                state.root.ids_are_unique(),
+                "a committed tree must have unique node ids (ADR 0028)"
+            );
             state.modified = false;
             *submitted = worker.submit(state.root.clone());
             state.save_state = SaveState::Saving;
@@ -529,4 +533,46 @@ pub(super) fn apply_paste_result(
 /// none.
 fn paste_target(state: &TreeState) -> bool {
     state.modal.is_some() || matches!(state.mode, InputMode::Search)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::file_handling::CancelToken;
+
+    /// The submit seam must trip on a tree with duplicate node ids before it is
+    /// handed to the writer — the invariant's debug-only safety net (ADR 0028).
+    #[test]
+    fn flush_autosave_asserts_unique_ids_before_submitting() {
+        let worker =
+            Autosave::spawn(CancelToken::new(), |_root: &Node| Ok(()), |_event| {}).unwrap();
+        let mut root = Node::new("Root");
+        let mut twin = Node::new("Twin");
+        twin.id = root.id;
+        root.add_child(twin);
+        let mut state = TreeState::new(root);
+        state.modified = true;
+        state.save_state = SaveState::Idle;
+        let mut autosave = Some(worker);
+        let mut submitted = 0;
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            flush_autosave(&mut state, &mut autosave, &mut submitted);
+        }));
+
+        let payload = outcome.expect_err("a duplicate-id tree must trip the submit-seam assertion");
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(
+            message.contains("unique node ids"),
+            "unexpected panic: {message}"
+        );
+
+        if let Some(worker) = autosave.take() {
+            let _ = worker.shutdown(std::time::Duration::from_secs(1));
+        }
+    }
 }

@@ -606,6 +606,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Regression for issue #7: re-importing a JSON export of the open vault
+    /// must not duplicate node ids. JSON used to carry the source ids straight
+    /// into the vault, so importing an export of the same file collided with
+    /// every id already there. Import now remints, keeping the vault unique.
+    #[test]
+    fn reimporting_a_json_export_keeps_node_ids_unique() {
+        let dir = std::env::temp_dir().join(format!("cretopass-reimport-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let vault_path = dir.join("vault.age").to_string_lossy().to_string();
+
+        // A vault with a child, so there is a non-root id to collide with.
+        let mut node = file_handling::create_secret_file(&vault_path, "pw").unwrap();
+        node.add_child(crate::tree::node::Node::new("Login"));
+        file_handling::save_tree(&node, &vault_path, "pw").unwrap();
+
+        // Export the whole vault to JSON, then import that file back in.
+        let base = dir.join("export").to_string_lossy().to_string();
+        let exported = file_handling::export_tree(&node, &base, ExportFormat::Json).unwrap();
+
+        let mut state = HomeState::with_config(Configuration::default());
+        state.active_vault = Some(ActiveVaultState {
+            path: Some(vault_path.clone()),
+            passphrase: zeroize::Zeroizing::new(b"pw".to_vec()),
+            node: Some(node),
+        });
+        let mut browser =
+            BrowserModal::new(FileBrowserMode::ImportFile, &FileBrowserSession::default());
+        {
+            let inner = browser.state_mut();
+            inner.current_dir = dir.clone();
+            inner.entries = file_handling::list_dir(&dir).unwrap();
+            inner.selected = inner
+                .entries
+                .iter()
+                .position(|e| e.path.to_string_lossy() == exported)
+                .expect("the export must be listed");
+        }
+        state.modal = Some(Modal::FileBrowser(Box::new(browser)));
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        handle_modal_key(
+            event::KeyEvent::from(KeyCode::Enter),
+            &mut state,
+            &mut terminal,
+        )
+        .unwrap();
+
+        let data = file_handling::validate_encrypted_file(&vault_path).unwrap();
+        let saved = file_handling::decrypt_to_node(&data, "pw").unwrap();
+        assert!(
+            saved.ids_are_unique(),
+            "re-importing a JSON export must not duplicate node ids"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The symmetric failure pin for the `ImportFile` flow: a malformed import
     /// is reported in an alert and changes nothing — no wrapper node, no save.
     #[test]

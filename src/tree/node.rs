@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
@@ -205,6 +206,68 @@ impl Node {
         }
         None
     }
+
+    /// Returns `true` when every node in this subtree has a distinct id.
+    ///
+    /// This is the vault-wide uniqueness invariant: ids address nodes, so two
+    /// nodes sharing one id make edits ambiguous. The check walks the subtree in
+    /// depth-first pre-order and stops at the first repeated id.
+    pub fn ids_are_unique(&self) -> bool {
+        fn walk(node: &Node, seen: &mut HashSet<Uuid>) -> bool {
+            if !seen.insert(node.id) {
+                return false;
+            }
+            node.children.iter().all(|child| walk(child, seen))
+        }
+        walk(self, &mut HashSet::new())
+    }
+
+    /// Gives every node in this subtree a fresh id, preserving names, fields,
+    /// children and their order.
+    ///
+    /// Import uses this so an imported tree does not carry the source tree's ids
+    /// into the open vault: an interchange file's ids are meaningless inside
+    /// another vault. Fresh v4 ids make a collision astronomically unlikely; the
+    /// load-time heal and the submit-seam assertion are the absolute backstop
+    /// (ADR 0028).
+    pub fn remint_all_ids(&mut self) {
+        self.id = Uuid::new_v4();
+        for child in &mut self.children {
+            child.remint_all_ids();
+        }
+    }
+
+    /// Remints only the ids that repeat an earlier node's id, keeping the first
+    /// occurrence of each id, and returns how many nodes were reminted.
+    ///
+    /// This heals a vault that already contains duplicates (a legacy or
+    /// hand-crafted file) without disturbing the identity of any node that was
+    /// not duplicated. The walk is depth-first pre-order — the same order
+    /// [`Node::find`] addresses nodes — so "first occurrence" is well defined.
+    /// Names, fields, structure and order are untouched.
+    pub fn remint_duplicate_ids(&mut self) -> usize {
+        fn walk(node: &mut Node, seen: &mut HashSet<Uuid>) -> usize {
+            let mut reminted = 0;
+            // `insert` returns false on a duplicate and leaves the set unchanged,
+            // so the first occurrence of each id is kept exactly once.
+            if !seen.insert(node.id) {
+                // A v4 collision with an existing id is astronomically unlikely;
+                // loop only to keep the invariant absolute rather than probable.
+                loop {
+                    node.id = Uuid::new_v4();
+                    if seen.insert(node.id) {
+                        break;
+                    }
+                }
+                reminted += 1;
+            }
+            for child in &mut node.children {
+                reminted += walk(child, seen);
+            }
+            reminted
+        }
+        walk(self, &mut HashSet::new())
+    }
 }
 
 #[cfg(test)]
@@ -262,5 +325,115 @@ mod tests {
         let decoded: Node = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded.extra_fields.len(), 1);
         assert_eq!(decoded.extra_fields[0].value, "d");
+    }
+
+    /// Collects every id in depth-first pre-order, the order the heal walks.
+    fn ids_dfs(node: &Node) -> Vec<Uuid> {
+        let mut ids = vec![node.id];
+        for child in &node.children {
+            ids.extend(ids_dfs(child));
+        }
+        ids
+    }
+
+    #[test]
+    fn ids_are_unique_true_for_a_fresh_tree() {
+        let root = Node::with_children("Root", vec![Node::new("A"), Node::new("B")]);
+        assert!(root.ids_are_unique());
+    }
+
+    #[test]
+    fn ids_are_unique_false_for_a_duplicate() {
+        let mut root = Node::new("Root");
+        let mut twin = Node::new("Twin");
+        twin.id = root.id;
+        root.add_child(twin);
+        assert!(!root.ids_are_unique());
+    }
+
+    #[test]
+    fn remint_all_ids_changes_every_id_and_keeps_structure() {
+        let mut root = Node::with_children("Root", vec![Node::new("A"), Node::new("B")]);
+        let before = ids_dfs(&root);
+        root.remint_all_ids();
+        let after = ids_dfs(&root);
+
+        assert!(root.ids_are_unique());
+        assert_eq!(before.len(), after.len());
+        for (old, new) in before.iter().zip(&after) {
+            assert_ne!(old, new);
+        }
+        assert_eq!(root.name, "Root");
+        assert_eq!(root.children[0].name, "A");
+        assert_eq!(root.children[1].name, "B");
+    }
+
+    #[test]
+    fn remint_duplicate_ids_keeps_the_first_and_remints_the_rest() {
+        let mut root = Node::new("Root");
+        let first_id = root.id;
+        let mut twin = Node::new("Twin");
+        twin.id = first_id;
+        root.add_child(twin);
+
+        let reminted = root.remint_duplicate_ids();
+
+        assert_eq!(reminted, 1);
+        assert!(root.ids_are_unique());
+        // The first occurrence (the root) keeps its identity.
+        assert_eq!(root.id, first_id);
+        assert_ne!(root.children[0].id, first_id);
+        assert_eq!(root.children[0].name, "Twin");
+    }
+
+    #[test]
+    fn remint_duplicate_ids_is_a_noop_when_unique() {
+        let mut root = Node::with_children("Root", vec![Node::new("A"), Node::new("B")]);
+        let before = ids_dfs(&root);
+        assert_eq!(root.remint_duplicate_ids(), 0);
+        assert_eq!(ids_dfs(&root), before);
+    }
+
+    #[test]
+    fn remint_duplicate_ids_handles_deep_and_multiple_groups() {
+        // Two distinct duplicate groups, one nested deep in the tree.
+        let mut root = Node::new("Root");
+        let mut a = Node::new("A");
+        let mut b = Node::new("B");
+        b.id = a.id; // group 1: A and B share an id
+        let mut deep = Node::new("Deep");
+        deep.id = root.id; // group 2: Deep duplicates the root
+        a.add_child(deep);
+        root.add_child(a);
+        root.add_child(b);
+
+        let root_id = root.id;
+        let a_id = root.children[0].id;
+        let reminted = root.remint_duplicate_ids();
+
+        assert_eq!(reminted, 2);
+        assert!(root.ids_are_unique());
+        assert_eq!(root.id, root_id); // first occurrence kept
+        assert_eq!(root.children[0].id, a_id); // first occurrence kept
+        assert_eq!(root.children[0].children[0].name, "Deep");
+        assert_eq!(root.children[1].name, "B");
+    }
+
+    #[test]
+    fn remint_duplicate_ids_counts_each_extra_occurrence() {
+        // Three occurrences of one id (as in the issue #7 artifact): the first
+        // is kept, the other two are reminted.
+        let mut root = Node::new("Root");
+        let id = root.id;
+        let mut a = Node::new("A");
+        a.id = id;
+        let mut b = Node::new("B");
+        b.id = id;
+        root.add_child(a);
+        root.add_child(b);
+
+        assert_eq!(root.remint_duplicate_ids(), 2);
+        assert!(root.ids_are_unique());
+        assert_eq!(root.id, id);
     }
 }

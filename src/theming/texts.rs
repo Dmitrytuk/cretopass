@@ -353,6 +353,10 @@ pub const IMPORT_NAME_PREFIX: &str = "imported_";
 /// `chrono` format for the timestamp that keeps repeated imports apart.
 pub const IMPORT_NAME_STAMP_FORMAT: &str = "%Y-%m-%d_%H%M%S";
 pub const MSG_NO_FILE_PATH: &str = "No file path set";
+/// Notice shown on entering a vault whose duplicate node identities were healed.
+/// `{n}` is the number repaired; `{entries}` is the plural-aware noun. Ids stay
+/// internal: the message speaks of "conflicting identities", never UUIDs.
+pub const MSG_HEAL_DUPLICATE_IDS: &str = "Repaired {n} {entries} that had conflicting identities. Your names, values and structure are unchanged - the fix is saved automatically.";
 
 pub const EMPTY_DIR: &str = "  (empty directory)";
 pub const NO_MATCHING_FILES: &str = "  No matching files";

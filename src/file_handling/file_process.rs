@@ -642,6 +642,31 @@ mod tests {
     }
 
     #[test]
+    fn decrypt_loads_duplicate_ids_verbatim_and_heal_repairs_them() {
+        let path = format!("/tmp/test_dup_ids_{}.age", uuid::Uuid::new_v4());
+        let mut root = Node::new("Root");
+        let root_id = root.id;
+        let mut twin = Node::new("Twin");
+        twin.id = root_id; // a duplicate identity already in the file
+        root.add_child(twin);
+        create_test_encrypted_file(&path, "pw", &root);
+
+        let data = fs::read(&path).unwrap();
+        let mut loaded = decrypt_to_node(&data, "pw").unwrap();
+        // The gateway is pure I/O: it loads the duplicates, it does not heal.
+        assert!(!loaded.ids_are_unique());
+
+        // Healing is keep-first: the root keeps its id, the twin is reminted.
+        assert_eq!(loaded.remint_duplicate_ids(), 1);
+        assert!(loaded.ids_are_unique());
+        assert_eq!(loaded.id, root_id);
+        assert_ne!(loaded.children[0].id, root_id);
+        assert_eq!(loaded.children[0].name, "Twin");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn test_decrypt_to_node_wrong_passphrase() {
         let path = format!("/tmp/test_bad_pass_{}.age", uuid::Uuid::new_v4());
         let node = Node::new("Test");

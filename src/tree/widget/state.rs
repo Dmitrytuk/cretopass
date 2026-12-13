@@ -689,6 +689,28 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_paste_add_sequence_keeps_ids_unique() {
+        let mut state = make_tree();
+        assert!(state.root.ids_are_unique());
+
+        // Cut "A" (with its children) and paste it as a child of "B": a move,
+        // so the subtree's identity appears exactly once throughout.
+        state.selected = 1; // "A"
+        state.cut_selected();
+        assert!(state.root.ids_are_unique());
+        state.selected = state.visible.iter().position(|v| v.name == "B").unwrap();
+        state.paste_child();
+        assert!(state.root.ids_are_unique());
+
+        // Add a fresh sibling after "B": a newly minted id.
+        let id = state
+            .insert_node_at_position(AddPosition::SiblingAfter, Node::new("C"))
+            .expect("sibling slot available");
+        assert!(state.root.ids_are_unique());
+        assert!(state.root.find(id).is_some());
+    }
+
+    #[test]
     fn is_root_selected_is_true_for_the_root_row() {
         let mut state = make_tree();
         state.selected = 0;
