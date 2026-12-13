@@ -13,6 +13,8 @@ Read the applicable doc before writing or modifying code in its area:
 
 ### Branch Rules
 - Never commit directly to `master`.
+- [Mandatory] Before start implementing a plan or edit files in any way,
+  create dedicated git branch, and start working only after checkout to it.
 - Work in a feature branch (`feat/...`, `fix/...`, `hotfix/...`, `refactor/...`), checkout on it before build.
 - The `git-committer` subagent must verify the branch before committing.
 
@@ -23,6 +25,39 @@ Read the applicable doc before writing or modifying code in its area:
 
 ### Commit Workflow
 - If subagent "git-committer" fails do not perform commits.
+
+### Roadmap Tracking
+- Track progress through `roadmap-tracker` (in `.opencode/agents/`):
+  - **After completing a task:** invoke with `task: <substring from roadmap line>,
+    percent: <N>` (e.g. `task: crypt refactor, percent: 100`).
+  - **When starting work on a task:** invoke with `task: <substring>,
+    in_progress: true` — sets `#in_progress` and `25%`.
+  - **At session start (no arguments):** invoke without arguments — tracker audits
+    git log and proposes updates for any unreflected work.
+  - Tracker manages `#in_progress`/`#done` tags automatically (`#in_progress` = 25%,
+    mutually exclusive with `#done`; reaching 100% removes `#in_progress`).
+  - Never edit `project-planning/project-roadmap.mw` by hand; always delegate to
+    `roadmap-tracker`.
+
+### Learning & error accumulation
+- The `lesson-logger` subagent in `.opencode/agents/` is the project's
+  institutional memory. After any non-trivial error, unexpected behaviour, or
+  hard-won fix, invoke it to record the lesson.
+- Lessons live in `learning/YYYY-MM-DD-slug.md` with YAML frontmatter (tags,
+  severity, status). The agent also maintains `learning/INDEX.md` — a taxonomy
+  of patterns with cross-references.
+- **Before starting work on a module or problem area**, read the relevant
+  entries in `learning/` and `learning/INDEX.md`. Past errors on the same
+  component are the cheapest form of prevention.
+- **When reporting an incident**, the sub-agent deduplicates by similarity
+  (same root cause → update existing entry, don't create a duplicate) and
+  extracts the minimal reproducible trigger, the misdiagnosis (if any), the
+  fix, and a prevention rule.
+- **After lesson-logger completes**, invoke `lesson-executor` (in
+  `.opencode/agents/`) to apply prevention items: `[doc:mutable]` → edit
+  `docs/conventions/rust_coding_rules.md`, `[ci]`/`[adr]` → add to roadmap,
+  `[doc:immutable]` → flag `docs/conventions/rust_ownership_rules.md`
+  for review.
 
 ## Build & Run
 
