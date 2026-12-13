@@ -421,4 +421,34 @@ mod tests {
         assert!(!state.modified);
         assert!(state.modal.is_none());
     }
+
+    /// The repair must survive a round trip: once the healed root is written
+    /// (what the autosave worker does on the next submit, because the repair
+    /// marked the tree modified), the file is clean and a second open finds
+    /// nothing to repair — so the notice fires only once.
+    #[test]
+    fn a_healed_root_is_clean_after_writing_and_reloading() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("vault.age");
+        let passphrase = "pw";
+
+        let mut root = Node::new("Root");
+        let mut twin = Node::new("Twin");
+        twin.id = root.id;
+        root.add_child(twin);
+
+        let state = heal_into_tree(root, true);
+        assert!(state.modified, "the repair must be committed for autosave");
+
+        crate::file_handling::save_tree(&state.root, &path, passphrase).unwrap();
+
+        let data = std::fs::read(&path).unwrap();
+        let reloaded = crate::file_handling::decrypt_to_node(&data, passphrase).unwrap();
+        assert!(reloaded.ids_are_unique(), "the repair must reach the file");
+
+        let (second, healed_again) = TreeState::open(reloaded);
+        assert_eq!(healed_again, 0, "a healed vault must not heal twice");
+        assert!(!second.modified);
+        assert!(second.modal.is_none(), "the notice must fire only once");
+    }
 }

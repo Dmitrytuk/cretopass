@@ -254,9 +254,32 @@ mod tests {
         std::fs::write(&path, &json).unwrap();
 
         let imported = import_tree(&path).unwrap();
-        assert_ne!(imported.id, original.id);
-        assert_ne!(imported.children[0].id, original.children[0].id);
         assert!(imported.ids_are_unique());
+
+        // Every id in the subtree must be fresh — grandchildren included, not
+        // just the root and its first child.
+        let source = ids_dfs(&original);
+        let reminted = ids_dfs(&imported);
+        assert_eq!(source.len(), reminted.len());
+        assert!(
+            source.len() >= 4,
+            "the fixture must keep its grandchild so deep reminting is exercised"
+        );
+        for id in &reminted {
+            assert!(
+                !source.contains(id),
+                "an imported node kept the source id {id}"
+            );
+        }
+    }
+
+    /// Every id in the subtree, depth-first.
+    fn ids_dfs(node: &Node) -> Vec<uuid::Uuid> {
+        let mut ids = vec![node.id];
+        for child in &node.children {
+            ids.extend(ids_dfs(child));
+        }
+        ids
     }
 
     #[test]

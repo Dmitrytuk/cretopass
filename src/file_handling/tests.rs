@@ -100,6 +100,13 @@ fn assert_same(expected: &Node, actual: &Node, format: ExportFormat) {
     for (a, b) in expected.children.iter().zip(&actual.children) {
         assert_same(a, b, format);
     }
+
+    // ADR 0028: whatever the format, an imported tree never reuses an id.
+    assert!(
+        actual.ids_are_unique(),
+        "{format:?}: import produced duplicate node ids at {:?}",
+        actual.name
+    );
 }
 
 #[test]

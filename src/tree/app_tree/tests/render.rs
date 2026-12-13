@@ -22,6 +22,45 @@ fn overlays_render_on_a_terminal_smaller_than_the_overlay() {
     terminal.draw(|f| ui(f, &mut discard)).unwrap();
 }
 
+/// The heal notice must be visible on the first frame the tree draws, not just
+/// present in the state: it is the only thing telling the user why their vault
+/// changed (ADR 0028).
+#[test]
+fn the_heal_notice_is_drawn_on_the_first_frame() {
+    let mut root = Node::new("Root");
+    let mut twin = Node::new("Twin");
+    twin.id = root.id;
+    root.add_child(twin);
+
+    let (mut state, healed) = TreeState::open(root);
+    assert_eq!(healed, 1);
+    state.modal = Some(Modal::success(crate::theming::texts::heal_notice(
+        healed, true,
+    )));
+
+    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    terminal.draw(|f| ui(f, &mut state)).unwrap();
+
+    let rendered: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    let rendered = rendered.replace(['│', '─', '┌', '┐', '└', '┘', ' '], " ");
+    let compact = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    assert!(
+        compact.contains("conflicting identities"),
+        "the heal notice is not on the first frame: {compact}"
+    );
+    assert!(
+        compact.contains("saving is automatic"),
+        "the heal notice is clipped on the first frame: {compact}"
+    );
+}
+
 /// Renders `ui` into a test backend and asserts that no cell falls through
 /// to the terminal's own background (see
 /// [ADR 0018](../../../../docs/adr/0018-app-owned-background-fill.md)).
