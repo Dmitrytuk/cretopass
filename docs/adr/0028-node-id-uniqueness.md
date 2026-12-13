@@ -61,10 +61,14 @@ speaks of "conflicting identities", never UUIDs — ids stay internal:
 ## Asserted invariant
 
 `Node::ids_are_unique()` is the shared pure check. A `debug_assert!` in
-`save_tree_cancellable` — the one function every write goes through, whether
-autosave, import or re-key — catches a duplicate from *any* mutation path in
-debug/test builds, before anything is encrypted or written, at zero release
-cost, so a future in-app bug cannot silently reintroduce one.
+`save_tree_cancellable` — the one function every save of an existing tree goes
+through, whether autosave, import or re-key — catches a duplicate from *any*
+mutation path in debug/test builds, before anything is encrypted or written, so
+a future in-app bug fails loudly instead of writing an ambiguous vault.
+`create_secret_file` mints a single fresh root and writes through its own
+no-clobber path, where a duplicate cannot exist. In release builds there is no
+runtime check: the invariant rests on the two boundaries and on every mutation
+keeping ids unique, and a slip would reach disk and be healed on the next open.
 
 ## Consequences
 
@@ -78,6 +82,14 @@ cost, so a future in-app bug cannot silently reintroduce one.
   invariant holds at rest; until then the PWA still rejects such a file.
 - A force-quit discards the repair along with any other uncommitted change
   (consistent with "discard my changes"); a normal exit persists it.
+- The repair counts as a change even when the file cannot be written (a read-only
+  mount, a permissions error): exit then attempts the save, and on failure shows
+  the existing retry/discard overlay. No data is lost either way — the file on
+  disk is untouched and the next open heals it again.
+- Import checks the fresh ids against each other but not against the ids already
+  in the target vault; a cross-tree collision is left to v4 probability and, in
+  debug builds, to the write-seam assertion. Passing the vault's ids into the
+  remint would close that last probabilistic gap, and nothing currently needs it.
 
 ## Rejected alternatives
 
