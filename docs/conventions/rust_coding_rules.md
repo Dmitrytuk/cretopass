@@ -45,6 +45,20 @@ cargo doc --no-deps   # if public API was touched
 - Never add a dependency with an incompatible license without flagging it.
 - Run `cargo tree -d` if you suspect duplicate versions.
 
+### 1.5 Commits
+
+- **One logical change per commit.** Do not mix a feature fix with unrelated `.gitignore` or tracking-policy changes. Changes to what is tracked or ignored belong in a `chore:` commit and must update every doc that references the affected file in the same commit.
+- Before committing, scan `git diff --stat` for files unrelated to the branch's purpose; split them out.
+- **Freeze worktree edits while a commit subagent (or any commit process) is staging.** Commit one logical chunk at a time. Do not edit files in the same worktree while `git add` or `git commit` is in progress.
+
+**Learning refs:** [2026-12-13 unrelated-changes-in-fix-commit](../../learning/2026-12-13-unrelated-changes-in-fix-commit.md), [2026-12-13 concurrent-edit-during-commit](../../learning/2026-12-13-concurrent-edit-during-commit.md)
+
+### 1.6 Code review
+
+- A bug report whose severity depends on a state being reachable must cite a concrete production call site. Grep constructors and callers before accepting the severity. An unreachable path is a robustness nit, not a blocker.
+
+**Learning refs:** [2026-12-13 review-reachability-unchecked](../../learning/2026-12-13-review-reachability-unchecked.md)
+
 ---
 
 ## 2. Project Structure
@@ -195,6 +209,9 @@ Follow RFC 430 and the API Guidelines strictly:
 - Exhaustive `match` without `_ =>` on your own enums so new variants cause compile errors.
 - Avoid `as` casts for numeric narrowing; use `try_from()` / `try_into()` or explicit `u8::try_from(x)?`. `as` is acceptable for widening and for `usize` ↔ index arithmetic where it is obviously safe.
 - Avoid shadowing across different meanings; shadowing for type refinement (`let x = x.parse()?`) is fine.
+- **Place an invariant's debug backstop at the narrowest function every write goes through**, not at UI seams that some callers bypass. Enumerate all write paths (grep save/write functions) before wording the guarantee.
+
+**Learning refs:** [2026-12-13 invariant-backstop-partial-coverage](../../learning/2026-12-13-invariant-backstop-partial-coverage.md)
 
 ---
 
@@ -274,6 +291,9 @@ Follow RFC 430 and the API Guidelines strictly:
 - Use `// TODO(name): reason` or `// FIXME:` — never leave bare `TODO`.
 - Do not leave commented-out code. Delete it; git remembers.
 - Enable `#![warn(missing_docs)]` in library crates.
+- When documenting a guarantee like "every write goes through this function," bind the claim to a concrete function name and verify by grepping all call sites. A documentation claim that drifts from the code is worse than no claim. (See also §8 for invariant placement.)
+
+**Learning refs:** [2026-12-13 invariant-backstop-partial-coverage](../../learning/2026-12-13-invariant-backstop-partial-coverage.md)
 
 ---
 
@@ -292,6 +312,12 @@ Follow RFC 430 and the API Guidelines strictly:
 - Never mark tests `#[ignore]` to make CI green. If a test is flaky, fix it or delete it with an explanation.
 - `unwrap()`/`expect()` are acceptable in tests.
 - When fixing a bug, first write a failing test that reproduces it.
+- **Any user-facing string or layout change must have a render test on the smallest supported terminal (80×24) that asserts the END of the message**, not just a keyword somewhere in the output.
+- **Read the renderer's code before trusting a long string.** A shared renderer's constraints (e.g. no `Wrap`) are invisible from the call site. The test back-end may mask real-world clipping.
+- Tests that assert a panic from `debug_assert!` must be gated with `#[cfg(debug_assertions)]`; `cargo test --release` strips these asserts and the test will fail on `catch_unwind` returning `Ok`.
+- Any test that swaps the global panic hook (`std::panic::set_hook`) must serialise on a process-wide `Mutex<()>`. A hook swap without a lock is unsafe under `--test-threads > 1`: another test panicking in the window will be silently swallowed.
+
+**Learning refs:** [2026-12-13 alert-render-clipping](../../learning/2026-12-13-alert-render-clipping.md), [2026-12-13 debug-assert-test-release-break](../../learning/2026-12-13-debug-assert-test-release-break.md)
 
 ---
 

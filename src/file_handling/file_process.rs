@@ -236,6 +236,17 @@ fn save_tree_cancellable(
     passphrase: Passphrase<'_>,
     cancel: Option<&CancelToken>,
 ) -> Result<(), FileHandlingError> {
+    // The vault-wide invariant (ADR 0028): no two nodes share an id. Every save of
+    // an existing tree — autosave, import, re-key — funnels through this function,
+    // so one debug-only assertion covers them all and fails before anything is
+    // encrypted or written. `create_secret_file` writes a single fresh root, which
+    // cannot hold a duplicate. Release builds pay nothing; a duplicate that slips
+    // through would self-heal on the next open.
+    debug_assert!(
+        root.ids_are_unique(),
+        "a committed tree must have unique node ids (ADR 0028)"
+    );
+
     let encrypted = encrypt_node(root, passphrase.as_utf8()?)?;
 
     atomic::write_atomic_cancellable(path, &encrypted, cancel).map_err(FileHandlingError::from)
@@ -557,6 +568,51 @@ mod tests {
         fs::write(path, &encrypted).unwrap();
     }
 
+    /// The panic hook is process-wide, so the test that swaps it must not run
+    /// beside another test whose genuine panic it would swallow.
+    static PANIC_HOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// The write chokepoint — every save, whatever the caller — must reject a
+    /// duplicate-id root in debug builds, before anything is encrypted or
+    /// written. This is the invariant's only backstop (ADR 0028).
+    #[test]
+    #[cfg(debug_assertions)]
+    fn save_tree_asserts_unique_node_ids_before_writing() {
+        let _hook_guard = PANIC_HOOK_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dup.age");
+
+        let mut root = Node::new("Root");
+        let mut twin = Node::new("Twin");
+        twin.id = root.id;
+        root.add_child(twin);
+
+        // The assertion panics by design; silence the default hook so the
+        // expected panic does not print a trace into every test run.
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let outcome =
+            std::panic::catch_unwind(|| save_tree_cancellable(&root, &path, "pw".into(), None));
+        std::panic::set_hook(previous);
+
+        let payload = outcome.expect_err("a duplicate-id root must trip the assertion");
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(
+            message.contains("unique node ids"),
+            "unexpected panic: {message}"
+        );
+        assert!(
+            !path.exists(),
+            "the assertion must fire before anything is written"
+        );
+    }
+
     #[test]
     fn test_validate_rejects_large_file() {
         let path = format!("/tmp/test_large_{}.bin", uuid::Uuid::new_v4());
@@ -637,6 +693,31 @@ mod tests {
         assert_eq!(original.id, decoded.id);
         assert_eq!(original.name, decoded.name);
         assert_eq!(original.children.len(), decoded.children.len());
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn decrypt_loads_duplicate_ids_verbatim_and_heal_repairs_them() {
+        let path = format!("/tmp/test_dup_ids_{}.age", uuid::Uuid::new_v4());
+        let mut root = Node::new("Root");
+        let root_id = root.id;
+        let mut twin = Node::new("Twin");
+        twin.id = root_id; // a duplicate identity already in the file
+        root.add_child(twin);
+        create_test_encrypted_file(&path, "pw", &root);
+
+        let data = fs::read(&path).unwrap();
+        let mut loaded = decrypt_to_node(&data, "pw").unwrap();
+        // The gateway is pure I/O: it loads the duplicates, it does not heal.
+        assert!(!loaded.ids_are_unique());
+
+        // Healing is keep-first: the root keeps its id, the twin is reminted.
+        assert_eq!(loaded.remint_duplicate_ids(), 1);
+        assert!(loaded.ids_are_unique());
+        assert_eq!(loaded.id, root_id);
+        assert_ne!(loaded.children[0].id, root_id);
+        assert_eq!(loaded.children[0].name, "Twin");
 
         let _ = fs::remove_file(&path);
     }

@@ -23,8 +23,8 @@ are unactioned prevention items (unchecked `- [ ]` checkboxes), act on them.
    |--------|----------|--------|
    | `[doc:mutable]` | Edit `docs/conventions/rust_coding_rules.md` | **Auto**: apply the fix, add `**Learning refs:**` link at the bottom of the changed section |
    | `[doc:immutable]` | Edit `docs/conventions/rust_ownership_rules.md` | **Flag**: describe the needed change, wait for user approval |
-   | `[ci]` / `[test]` | Tooling / CI / test addition | **Roadmap**: add a task to `project-planning/project-roadmap.mw` |
-   | `[adr]` | Requires a new ADR or ADR amendment | **Roadmap**: add a high-priority task to roadmap |
+   | `[ci]` / `[test]` | Tooling / CI / test addition | **Roadmap**: add a task to the local `project-planning/project-roadmap.mw` |
+   | `[adr]` | Requires a new ADR or ADR amendment | **Roadmap**: add a high-priority task to the local roadmap |
 
 3. For `[doc:mutable]` items:
    - Identify which section of `docs/conventions/rust_coding_rules.md` the item touches.
@@ -33,7 +33,9 @@ are unactioned prevention items (unchecked `- [ ]` checkboxes), act on them.
    - Be precise: exact file paths, code snippets, specific rule wording.
 
 4. For `[ci]` / `[test]` / `[adr]` items:
-   - Read `project-planning/project-roadmap.mw`.
+   - Read the local `project-planning/project-roadmap.mw`. It is gitignored and
+     never committed; on a fresh clone it may be missing — create it with a
+     minimal `title:`/`timezone:`/`#in_progress` header before adding the task.
    - Add a new task line with a realistic date range (today + 1-3 days for CI, 3-7 for ADR).
    - Link back to the learning entry in the task description: `#learning YYYY-MM-DD-slug`.
 

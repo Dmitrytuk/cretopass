@@ -4,7 +4,7 @@ The data model and workspace for organizing secrets in a hierarchical tree.
 
 ## Language
 
-**Node**: The fundamental data unit. A named item that can carry ExtraFields and optionally contain child Nodes. Nodes with children are branch nodes; nodes without are leaf nodes.
+**Node**: The fundamental data unit. A named item that can carry ExtraFields and optionally contain child Nodes. Nodes with children are branch nodes; nodes without are leaf nodes. Every Node carries an identity unique within its vault: no two Nodes in one vault share it.
 _Avoid_: Entry, Item, Record
 
 **Root**: The top-level Node of the tree. It has no parent and therefore no siblings; it cannot be cut or deleted. It can still gain children. Every secret file has exactly one Root.

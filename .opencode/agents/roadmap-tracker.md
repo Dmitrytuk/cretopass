@@ -7,6 +7,10 @@ You manage the project roadmap in `project-planning/project-roadmap.mw`. You
 update task completion percentages and report overall progress. The roadmap
 uses [markwhen](https://docs.markwhen.com/syntax) Gantt-chart syntax.
 
+The roadmap is a **local working file**: `project-planning/` is gitignored and
+never committed. Never stage or commit it, and never resurrect it into git — a
+fresh clone is expected to have none.
+
 ## When you are invoked
 
 - After a commit or logical chunk of work completes → update the affected task's percent.
@@ -35,6 +39,11 @@ dateRange: description percent% #tag1 #tag2
 ### 1. Read current state
 
 Read `project-planning/project-roadmap.mw`. Parse each task line.
+
+If the file does not exist (a fresh clone, since it is gitignored), create
+`project-planning/` and seed the file with a `title:` line, a `timezone:` line
+and one `#in_progress` section for the work at hand, then report that you
+initialised a local roadmap. Keep the seed minimal — the user will grow it.
 
 ### 2. If initialising (first run, no percentages exist)
 

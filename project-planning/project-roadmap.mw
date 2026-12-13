@@ -1,9 +1,0 @@
-title: cretopass — roadmap развития проекта
-timezone: +3
-
-# Ядро (завершено)
-2024-01-01 / 2025-01-01: Модули ядра — crypt, file_handling, cursor, tree, vault, theming, file_browser, cli 100% #done
-2025-01-01: Ядро стабильно — все ADR реализованы #done #milestone
-
-# Текущая работа
-2026-12-13 / 2027-01-01: Обслуживание и улучшения 0% #in_progress

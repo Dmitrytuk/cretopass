@@ -7,9 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A vault that contains duplicate node ids is repaired when opened: the first
+  node keeps each id, duplicates receive fresh ones, and a one-time notice
+  explains the repair, which autosave persists.
+
 ### Changed
 
 - README only. Updated description.
+- Importing a JSON export now mints fresh ids for every imported node, so
+  re-importing an export of the open vault no longer collides with its ids.
 
 ## [1.1.2] - 2026-11-14
 

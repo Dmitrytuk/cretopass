@@ -97,6 +97,10 @@ impl std::error::Error for ParseError {}
 
 /// Reads `path` and builds a tree from it, choosing the parser by extension.
 ///
+/// The returned tree always carries freshly minted node ids, whatever the
+/// format, so it can be filed into an open vault without colliding with the
+/// ids already there (see ADR 0028).
+///
 /// # Errors
 ///
 /// Returns [`FileHandlingError::UnsupportedImportFormat`] for an extension
@@ -124,7 +128,15 @@ pub fn import_tree(path: impl AsRef<Path>) -> Result<Node, FileHandlingError> {
     // are reading from is corrupt. The serde detail is dropped because it can
     // quote the document that failed to parse.
     let node = match format {
-        Format::Json => json_to_node(data).map_err(|_| ParseError::InvalidJson)?,
+        Format::Json => {
+            let mut node = json_to_node(data).map_err(|_| ParseError::InvalidJson)?;
+            // JSON carries the source tree's own ids; XML and CSV already mint
+            // fresh ones. Remint so an imported tree does not carry the source
+            // ids into the open vault: re-importing an export must not duplicate
+            // ids. See ADR 0028.
+            node.remint_all_ids();
+            node
+        }
         Format::Xml => xml::import_xml(data)?,
         Format::Csv => csv::import_csv(data)?,
     };
@@ -231,6 +243,57 @@ mod tests {
         // Check extra field values
         assert_eq!(imported.extra_fields[0].value, "My vault");
         assert_eq!(imported.extra_fields[1].value, "top level note");
+    }
+
+    #[test]
+    fn import_tree_json_remints_source_ids() {
+        let original = sample_node();
+        let json = serde_json::to_string_pretty(&original).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.json");
+        std::fs::write(&path, &json).unwrap();
+
+        let imported = import_tree(&path).unwrap();
+        assert!(imported.ids_are_unique());
+
+        // Every id in the subtree must be fresh — grandchildren included, not
+        // just the root and its first child.
+        let source = ids_dfs(&original);
+        let reminted = ids_dfs(&imported);
+        assert_eq!(source.len(), reminted.len());
+        assert!(
+            source.len() >= 4,
+            "the fixture must keep its grandchild so deep reminting is exercised"
+        );
+        for id in &reminted {
+            assert!(
+                !source.contains(id),
+                "an imported node kept the source id {id}"
+            );
+        }
+    }
+
+    /// Every id in the subtree, depth-first.
+    fn ids_dfs(node: &Node) -> Vec<uuid::Uuid> {
+        let mut ids = vec![node.id];
+        for child in &node.children {
+            ids.extend(ids_dfs(child));
+        }
+        ids
+    }
+
+    #[test]
+    fn import_tree_json_removes_internal_duplicate_ids() {
+        // A hand-crafted JSON whose root and child share one id.
+        let json = r#"{"id":"11111111-1111-1111-1111-111111111111","name":"Root","extra_fields":[],"children":[{"id":"11111111-1111-1111-1111-111111111111","name":"Twin","extra_fields":[],"children":[]}]}"#;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dup.json");
+        std::fs::write(&path, json).unwrap();
+
+        let imported = import_tree(&path).unwrap();
+        assert!(imported.ids_are_unique());
+        assert_eq!(imported.name, "Root");
+        assert_eq!(imported.children[0].name, "Twin");
     }
 
     #[test]
