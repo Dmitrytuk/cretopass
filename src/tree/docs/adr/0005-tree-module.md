@@ -39,9 +39,10 @@ Would complicate scrolling, search, and keyboard navigation for no benefit.
 - **TreeState**: owns root `Node`, `expanded: HashSet<Uuid>`, `selected: usize` (flat-list index), `cut_buffer: Option<Node>`, `mode: InputMode`, `active_vault_path`, `modified: bool`, `save_state: SaveState`, `save_exit: SaveExit`, `generator: PasswordParams` (per-run generator memory seeded by the vault)
 
 **Node id uniqueness:** within one vault every Node id is distinct. Import
-remints all ids of an imported subtree; loading a vault heals duplicate ids
-keep-first and notifies the user. A `debug_assert` at the autosave submit seam
-guards the invariant against any future mutation bug. See
+remints all ids of an imported subtree; `TreeState::open` heals duplicate ids
+keep-first before the visible list is built, marks the repair committed and tells
+the user once. A `debug_assert` at the file-write chokepoint guards the invariant
+against any future mutation bug. See
 [0028](../../../../docs/adr/0028-node-id-uniqueness.md).
 
 ### Description as an ordinary ExtraField

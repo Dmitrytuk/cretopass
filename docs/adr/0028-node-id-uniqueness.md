@@ -10,8 +10,10 @@ duplicate UUIDs (issue #7).
 
 **Decision:** a vault never contains two nodes with the same id. The invariant
 is enforced at the only two boundaries where ids enter a vault — **import** and
-**load** — and asserted continuously in debug builds. Both clients **heal**
-duplicate ids (repair and notify) rather than reject the file.
+**load** — and asserted continuously in debug builds. This client **heals**
+duplicate ids (repair and notify) rather than reject the file. The PWA still
+rejects them; a tracked cross-repo change makes it heal the same way (see
+Consequences).
 
 ## The two boundaries
 
@@ -35,22 +37,26 @@ same order `find` addresses nodes — so it is well defined.
 
 ## Where the heal lives
 
-The I/O gateway (`decrypt_to_node`, [ADR 0001](../src/file_handling/docs/adr/0001-io-gateway.md))
-stays pure: it loads ids verbatim and does not repair. The heal sits in the Home
-orchestrator at `open_tree` — the single funnel every Tree entry passes through
-(open file, open recent, open share bundle, create, re-key) — so one site covers
-every load and the repair is idempotent for an already-clean tree. This respects
-the intent contract ([ADR 0021](../src/vault/docs/adr/0021-home-intent-contract.md)):
+The I/O gateway (`decrypt_to_node`, [ADR 0001](../../src/file_handling/docs/adr/0001-io-gateway.md))
+stays pure: it loads ids verbatim and does not repair. The heal is a property of
+the Tree state machine, so the constructor enforces it: `TreeState::open` repairs
+a loaded root and sets `modified` from the repair count, before the visible list,
+the expanded set or any id lookup is derived from the ids. A caller cannot build
+tree state from a loaded root and skip either half. `open_tree` — the single
+funnel every Tree entry passes through (open file, open recent, open share
+bundle, create, re-key) — adds only what the constructor cannot know (whether a
+write target exists) and the sentence shown to the user. This still respects the
+intent contract ([ADR 0021](../../src/vault/docs/adr/0021-home-intent-contract.md)):
 the orchestrator performs the work, the modals stay pure.
 
-The repair is a normal committed change: `open_tree` marks the tree `modified` so
-the existing autosave ([ADR 0010](0010-async-tree-autosave.md)) persists it even if
-the user makes no edit of their own, and raises a single on-entry Alert. A
-read-only open (no path) heals in memory only. The notice speaks of "conflicting
-identities", never UUIDs — ids stay internal:
+The repair is a normal committed change: `modified` makes the existing autosave
+([ADR 0010](0010-async-tree-autosave.md)) persist it even if the user makes no
+edit of their own, and a single on-entry Alert explains it. A read-only open (no
+path) heals in memory only, and its notice does not promise a save. The notice
+speaks of "conflicting identities", never UUIDs — ids stay internal:
 
-> Repaired {n} entries that had conflicting identities. Your names, values and
-> structure are unchanged - the fix is saved automatically.
+> Repaired {n} {entries} with conflicting identities. Your data is unchanged;
+> saving is automatic.
 
 ## Asserted invariant
 
@@ -65,10 +71,11 @@ cost, so a future in-app bug cannot silently reintroduce one.
 - `import_tree`'s contract is now "the returned tree always has fresh ids",
   whatever the format. The facade round-trip tests already ignored ids; JSON now
   matches the intent their comments stated.
-- **Cross-repo:** the PWA must move from rejecting duplicates (`DuplicateId`) to
-  healing + notifying, and `cretopass-pwa` `docs/interop-contract.md` must describe
-  the shared heal behaviour. With both clients healing, a file repaired and saved
-  by either is clean for the other; the invariant is restored at rest.
+- **Cross-repo:** a tracked `cretopass-pwa` change moves the PWA from rejecting
+  duplicates (`DuplicateId`) to healing + notifying, and its
+  `docs/interop-contract.md` must describe the shared heal behaviour. Once it
+  lands, a file repaired and saved by either client is clean for the other and the
+  invariant holds at rest; until then the PWA still rejects such a file.
 - A force-quit discards the repair along with any other uncommitted change
   (consistent with "discard my changes"); a normal exit persists it.
 
@@ -79,9 +86,13 @@ cost, so a future in-app bug cannot silently reintroduce one.
   either client. Healing recovers the data and still guarantees the invariant.
 - *Remint all ids on load.* Simpler, but destroys the identity of every node when
   opening a duplicate file, including nodes that were never duplicated.
-- *Heal inside the gateway `decrypt_to_node`.* Guarantees coverage for any
+- *Heal in the gateway `decrypt_to_node`.* Guarantees coverage for any
   decrypt, but mixes repair policy into the I/O layer and changes the gateway's
   contract and tests.
+- *Heal in `open_tree` as a private helper only.* One call site enforces it today,
+  but the invariant would stay a convention that a second `TreeState`
+  constructor could miss, and the `modified` flag would sit with the caller
+  rather than the repair.
 - *Preserve import ids and reject on collision.* Keeps id identity through
   import, but turns a common, harmless action (re-importing your own export) into
   an error.
