@@ -38,6 +38,9 @@ Read the applicable doc before writing or modifying code in its area:
     mutually exclusive with `#done`; reaching 100% removes `#in_progress`).
   - Never edit `project-planning/project-roadmap.mw` by hand; always delegate to
     `roadmap-tracker`.
+  - The roadmap is a **local working file**: `project-planning/` is gitignored and
+    never committed. A fresh clone has none, so the tracker seeds it on first use
+    (see `roadmap-tracker`), and roadmap edits stay out of review diffs.
 
 ### Learning & error accumulation
 - The `lesson-logger` subagent in `.opencode/agents/` is the project's
