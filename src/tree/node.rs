@@ -209,9 +209,10 @@ impl Node {
 
     /// Returns `true` when every node in this subtree has a distinct id.
     ///
-    /// This is the vault-wide uniqueness invariant: ids address nodes, so two
-    /// nodes sharing one id make edits ambiguous. The check walks the subtree in
-    /// depth-first pre-order and stops at the first repeated id.
+    /// This is the vault-wide uniqueness invariant as long as it is called on the
+    /// root: ids address nodes, so two nodes sharing one id make edits ambiguous.
+    /// The check walks the subtree in depth-first pre-order and stops at the first
+    /// repeated id.
     pub fn ids_are_unique(&self) -> bool {
         fn walk(node: &Node, seen: &mut HashSet<Uuid>) -> bool {
             if !seen.insert(node.id) {
@@ -223,18 +224,22 @@ impl Node {
     }
 
     /// Gives every node in this subtree a fresh id, preserving names, fields,
-    /// children and their order.
+    /// children and their order, and returns how many ids changed.
     ///
     /// Import uses this so an imported tree does not carry the source tree's ids
     /// into the open vault: an interchange file's ids are meaningless inside
-    /// another vault. Fresh v4 ids make a collision astronomically unlikely; the
+    /// another vault. Even here the fresh ids are checked against each other, so
+    /// the result is unique by construction rather than by probability; the
     /// load-time heal and the assertion at the file-write chokepoint are the
     /// absolute backstop (ADR 0028).
-    pub fn remint_all_ids(&mut self) {
-        self.id = Uuid::new_v4();
-        for child in &mut self.children {
-            child.remint_all_ids();
-        }
+    pub fn remint_all_ids(&mut self) -> usize {
+        let mut seen = HashSet::new();
+        let mut reminted = 0;
+        self.visit_mut(&mut |node| {
+            node.id = fresh_id(&mut seen);
+            reminted += 1;
+        });
+        reminted
     }
 
     /// Remints only the ids that repeat an earlier node's id, keeping the first
@@ -246,27 +251,38 @@ impl Node {
     /// [`Node::find`] addresses nodes — so "first occurrence" is well defined.
     /// Names, fields, structure and order are untouched.
     pub fn remint_duplicate_ids(&mut self) -> usize {
-        fn walk(node: &mut Node, seen: &mut HashSet<Uuid>) -> usize {
-            let mut reminted = 0;
-            // `insert` returns false on a duplicate and leaves the set unchanged,
-            // so the first occurrence of each id is kept exactly once.
+        let mut seen = HashSet::new();
+        let mut reminted = 0;
+        // `insert` returns false on a duplicate and leaves the set unchanged, so
+        // the first occurrence of each id is kept exactly once.
+        self.visit_mut(&mut |node| {
             if !seen.insert(node.id) {
-                // A v4 collision with an existing id is astronomically unlikely;
-                // loop only to keep the invariant absolute rather than probable.
-                loop {
-                    node.id = Uuid::new_v4();
-                    if seen.insert(node.id) {
-                        break;
-                    }
-                }
+                node.id = fresh_id(&mut seen);
                 reminted += 1;
             }
-            for child in &mut node.children {
-                reminted += walk(child, seen);
-            }
-            reminted
+        });
+        reminted
+    }
+
+    /// Visits every node in this subtree depth-first pre-order, mutably.
+    fn visit_mut(&mut self, visit: &mut impl FnMut(&mut Node)) {
+        visit(self);
+        for child in &mut self.children {
+            child.visit_mut(visit);
         }
-        walk(self, &mut HashSet::new())
+    }
+}
+
+/// A fresh v4 id that is not already in `seen`, inserted into it.
+///
+/// A v4 collision is astronomically unlikely, but looping keeps the uniqueness
+/// invariant absolute rather than probable (ADR 0028).
+fn fresh_id(seen: &mut HashSet<Uuid>) -> Uuid {
+    loop {
+        let id = Uuid::new_v4();
+        if seen.insert(id) {
+            return id;
+        }
     }
 }
 
@@ -351,13 +367,31 @@ mod tests {
         assert!(!root.ids_are_unique());
     }
 
+    /// The duplicate can be in two different branches, not only parent/child —
+    /// the property is subtree-wide, not per-branch.
+    #[test]
+    fn ids_are_unique_false_for_same_id_in_two_branches() {
+        let shared = Uuid::new_v4();
+        let mut left = Node::new("L");
+        left.id = shared;
+        let mut right = Node::new("R");
+        right.id = shared;
+        let mut root = Node::with_children("Root", vec![Node::with_children("A", vec![left])]);
+        root.children.push(Node::with_children("B", vec![right]));
+
+        assert!(!root.ids_are_unique());
+        assert_eq!(root.remint_duplicate_ids(), 1);
+        assert!(root.ids_are_unique());
+    }
+
     #[test]
     fn remint_all_ids_changes_every_id_and_keeps_structure() {
         let mut root = Node::with_children("Root", vec![Node::new("A"), Node::new("B")]);
         let before = ids_dfs(&root);
-        root.remint_all_ids();
+        let reminted = root.remint_all_ids();
         let after = ids_dfs(&root);
 
+        assert_eq!(reminted, before.len(), "every node is reminted");
         assert!(root.ids_are_unique());
         assert_eq!(before.len(), after.len());
         for (old, new) in before.iter().zip(&after) {
