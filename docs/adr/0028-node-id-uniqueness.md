@@ -54,10 +54,11 @@ identities", never UUIDs — ids stay internal:
 
 ## Asserted invariant
 
-`Node::ids_are_unique()` is the shared pure check. A `debug_assert!` at the
-autosave submit seams (the chokepoint every committed root passes before it is
-written) catches a duplicate from *any* mutation path in debug/test builds at
-zero release cost, so a future in-app bug cannot silently reintroduce one.
+`Node::ids_are_unique()` is the shared pure check. A `debug_assert!` in
+`save_tree_cancellable` — the one function every write goes through, whether
+autosave, import or re-key — catches a duplicate from *any* mutation path in
+debug/test builds, before anything is encrypted or written, at zero release
+cost, so a future in-app bug cannot silently reintroduce one.
 
 ## Consequences
 

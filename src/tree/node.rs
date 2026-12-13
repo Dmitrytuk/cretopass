@@ -228,8 +228,8 @@ impl Node {
     /// Import uses this so an imported tree does not carry the source tree's ids
     /// into the open vault: an interchange file's ids are meaningless inside
     /// another vault. Fresh v4 ids make a collision astronomically unlikely; the
-    /// load-time heal and the submit-seam assertion are the absolute backstop
-    /// (ADR 0028).
+    /// load-time heal and the assertion at the file-write chokepoint are the
+    /// absolute backstop (ADR 0028).
     pub fn remint_all_ids(&mut self) {
         self.id = Uuid::new_v4();
         for child in &mut self.children {

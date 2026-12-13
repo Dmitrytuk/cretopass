@@ -236,6 +236,16 @@ fn save_tree_cancellable(
     passphrase: Passphrase<'_>,
     cancel: Option<&CancelToken>,
 ) -> Result<(), FileHandlingError> {
+    // The vault-wide invariant (ADR 0028): no two nodes share an id. Every write
+    // — autosave, import, re-key — funnels through this function, so one
+    // debug-only assertion covers them all and fails before anything is
+    // encrypted or written. Release builds pay nothing; a duplicate that slips
+    // through would self-heal on the next open.
+    debug_assert!(
+        root.ids_are_unique(),
+        "a committed tree must have unique node ids (ADR 0028)"
+    );
+
     let encrypted = encrypt_node(root, passphrase.as_utf8()?)?;
 
     atomic::write_atomic_cancellable(path, &encrypted, cancel).map_err(FileHandlingError::from)
@@ -555,6 +565,44 @@ mod tests {
         let json = node_to_json(node).unwrap();
         let encrypted = crypt::encrypt(&json, passphrase).unwrap();
         fs::write(path, &encrypted).unwrap();
+    }
+
+    /// The write chokepoint — every save, whatever the caller — must reject a
+    /// duplicate-id root in debug builds, before anything is encrypted or
+    /// written. This is the invariant's only backstop (ADR 0028).
+    #[test]
+    #[cfg(debug_assertions)]
+    fn save_tree_asserts_unique_node_ids_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("dup.age");
+
+        let mut root = Node::new("Root");
+        let mut twin = Node::new("Twin");
+        twin.id = root.id;
+        root.add_child(twin);
+
+        // The assertion panics by design; silence the default hook so the
+        // expected panic does not print a trace into every test run.
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let outcome =
+            std::panic::catch_unwind(|| save_tree_cancellable(&root, &path, "pw".into(), None));
+        std::panic::set_hook(previous);
+
+        let payload = outcome.expect_err("a duplicate-id root must trip the assertion");
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        assert!(
+            message.contains("unique node ids"),
+            "unexpected panic: {message}"
+        );
+        assert!(
+            !path.exists(),
+            "the assertion must fire before anything is written"
+        );
     }
 
     #[test]
