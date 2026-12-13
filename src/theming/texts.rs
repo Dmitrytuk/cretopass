@@ -353,10 +353,30 @@ pub const IMPORT_NAME_PREFIX: &str = "imported_";
 /// `chrono` format for the timestamp that keeps repeated imports apart.
 pub const IMPORT_NAME_STAMP_FORMAT: &str = "%Y-%m-%d_%H%M%S";
 pub const MSG_NO_FILE_PATH: &str = "No file path set";
-/// Notice shown on entering a vault whose duplicate node identities were healed.
-/// `{n}` is the number repaired; `{entries}` is the plural-aware noun. Ids stay
-/// internal: the message speaks of "conflicting identities", never UUIDs.
-pub const MSG_HEAL_DUPLICATE_IDS: &str = "Repaired {n} {entries} that had conflicting identities. Your names, values and structure are unchanged - the fix is saved automatically.";
+/// Notice shown on entering a vault whose duplicate node identities were healed
+/// and the repair saved. `{n}` is the number repaired; `{entries}` is the
+/// plural-aware noun. Ids stay internal: the message speaks of "conflicting
+/// identities", never UUIDs. Fits the card at 80 columns without clipping.
+pub const MSG_HEAL_DUPLICATE_IDS: &str = "Repaired {n} {entries} with conflicting identities. Your data is unchanged; saving is automatic.";
+/// The same notice for a read-only open, which heals in memory only: it must not
+/// promise a save that will never happen.
+pub const MSG_HEAL_DUPLICATE_IDS_READ_ONLY: &str =
+    "Repaired {n} {entries} with conflicting identities. Your data is unchanged.";
+
+/// The heal notice for `healed` repaired identities, with the count and the
+/// plural-aware noun filled in. `saved` is false for a read-only open, which has
+/// nowhere to write the repair.
+pub fn heal_notice(healed: usize, saved: bool) -> String {
+    let template = if saved {
+        MSG_HEAL_DUPLICATE_IDS
+    } else {
+        MSG_HEAL_DUPLICATE_IDS_READ_ONLY
+    };
+    let entries = if healed == 1 { "entry" } else { "entries" };
+    template
+        .replace("{n}", &healed.to_string())
+        .replace("{entries}", entries)
+}
 
 pub const EMPTY_DIR: &str = "  (empty directory)";
 pub const NO_MATCHING_FILES: &str = "  No matching files";

@@ -148,6 +148,28 @@ impl TreeState {
         state
     }
 
+    /// Opens a loaded root, healing duplicate node identities on the way in.
+    ///
+    /// A vault can arrive holding two nodes with one id (a legacy or hand-crafted
+    /// file, or a JSON import from before ADR 0028). Every `TreeState` built from
+    /// a *loaded* root goes through here, so the one-id-per-vault invariant holds
+    /// before the visible list, the expanded set and every id lookup are derived
+    /// from it. The first occurrence of each id is kept and only true duplicates
+    /// are reminted; the repair counts as a committed change so autosave persists
+    /// it even if the user edits nothing.
+    ///
+    /// Returns the state plus how many ids were repaired, so the caller can tell
+    /// the user once. `new` remains the constructor for a tree the app itself
+    /// built (a fresh vault, a test fixture), where ids are unique by
+    /// construction.
+    pub fn open(root: Node) -> (Self, usize) {
+        let mut root = root;
+        let healed = root.remint_duplicate_ids();
+        let mut state = Self::new(root);
+        state.modified = healed > 0;
+        (state, healed)
+    }
+
     /// Rebuilds the `visible` flat list from the current expansion state,
     /// then recomputes search matches if a search is active.
     pub fn update_visible(&mut self) {
@@ -565,6 +587,35 @@ mod tests {
 
     fn names(state: &TreeState) -> Vec<String> {
         state.visible.iter().map(|v| v.name.clone()).collect()
+    }
+
+    /// Opening heals before the visible list is built, and the repair counts as a
+    /// committed change so autosave persists it.
+    #[test]
+    fn open_heals_duplicate_ids_and_marks_the_tree_modified() {
+        let mut root = Node::with_children("Root", vec![Node::new("A"), Node::new("B")]);
+        let root_id = root.id;
+        root.children[1].id = root_id;
+
+        let (state, healed) = TreeState::open(root);
+
+        assert_eq!(healed, 1);
+        assert!(state.root.ids_are_unique());
+        assert_eq!(state.root.id, root_id, "keep-first");
+        assert!(state.modified);
+        assert_eq!(state.root.children[0].name, "A");
+        assert_eq!(state.root.children[1].name, "B");
+    }
+
+    #[test]
+    fn open_leaves_a_clean_tree_unmodified() {
+        let root = Node::with_children("Root", vec![Node::new("A")]);
+
+        let (state, healed) = TreeState::open(root);
+
+        assert_eq!(healed, 0);
+        assert!(!state.modified);
+        assert!(state.modal.is_none());
     }
 
     #[test]

@@ -211,7 +211,7 @@ pub fn open_tree<B: Backend>(
     passphrase: Zeroizing<Vec<u8>>,
 ) -> io::Result<()> {
     let target = path.map(|path| SaveTarget { path, passphrase });
-    let mut tree_state = heal_into_tree(node);
+    let mut tree_state = heal_into_tree(node, target.is_some());
     tree_state.spinner = crate::theming::Spinner::detected();
     tree_state.display_full_path = state.config.display_full_path;
     tree_state.generator = state.generator;
@@ -222,29 +222,26 @@ pub fn open_tree<B: Backend>(
 /// Builds the Tree state from `node`, healing any duplicate node identities: the
 /// first occurrence of each id is kept, only the duplicates are reminted, and the
 /// repair is reported as a committed change (see [`note_healed`]). A clean node
-/// yields an unmodified, alert-free state. This is the load boundary's single
-/// heal seam, pure over its input so it is testable without a terminal (ADR 0028).
-fn heal_into_tree(mut node: Node) -> crate::tree::widget::TreeState {
-    let healed = node.remint_duplicate_ids();
-    let mut tree_state = crate::tree::widget::TreeState::new(node);
-    note_healed(&mut tree_state, healed);
+/// yields an unmodified, alert-free state. `saved` says whether the tree has a
+/// write target, which decides whether the notice may promise a save. Pure over
+/// its input, so it is testable without a terminal (ADR 0028).
+fn heal_into_tree(node: Node, saved: bool) -> crate::tree::widget::TreeState {
+    let (mut tree_state, healed) = crate::tree::widget::TreeState::open(node);
+    note_healed(&mut tree_state, healed, saved);
     tree_state
 }
 
-/// Reports a heal of `healed` duplicate node identities as a committed change:
-/// marks the tree modified so autosave persists the repair even if the user makes
-/// no edit of their own, and raises a single on-entry alert. A no-op when nothing
-/// was healed. Ids stay internal — the notice speaks of "conflicting identities".
-fn note_healed(tree_state: &mut crate::tree::widget::TreeState, healed: usize) {
+/// Tells the user once that `healed` duplicate node identities were repaired.
+/// A no-op when nothing was healed. Ids stay internal — the notice speaks of
+/// "conflicting identities" — and it only promises a save when `saved` is true
+/// (a read-only open heals in memory only).
+fn note_healed(tree_state: &mut crate::tree::widget::TreeState, healed: usize, saved: bool) {
     if healed == 0 {
         return;
     }
-    tree_state.modified = true;
-    let entries = if healed == 1 { "entry" } else { "entries" };
-    let message = texts::MSG_HEAL_DUPLICATE_IDS
-        .replace("{n}", &healed.to_string())
-        .replace("{entries}", entries);
-    tree_state.modal = Some(crate::tree::widget::Modal::success(message));
+    tree_state.modal = Some(crate::tree::widget::Modal::success(texts::heal_notice(
+        healed, saved,
+    )));
 }
 
 /// Runs the Tree screen and merges what it leaves behind back into Home.
@@ -349,13 +346,13 @@ mod tests {
     use crate::tree::widget::{Modal, TreeState};
 
     #[test]
-    fn note_healed_marks_modified_and_reports_the_count() {
+    fn note_healed_reports_the_count_and_the_save_promise() {
         let mut state = TreeState::new(Node::new("Root"));
-        note_healed(&mut state, 2);
-        assert!(state.modified);
+        note_healed(&mut state, 2, true);
         match &state.modal {
             Some(Modal::Alert(alert)) => {
                 assert!(alert.message.contains("Repaired 2 entries"));
+                assert!(alert.message.contains("saving is automatic"));
                 assert!(!alert.message.contains('{'), "placeholders must be filled");
             }
             other => panic!("expected an alert, got {other:?}"),
@@ -365,9 +362,24 @@ mod tests {
     #[test]
     fn note_healed_uses_the_singular_for_one() {
         let mut state = TreeState::new(Node::new("Root"));
-        note_healed(&mut state, 1);
+        note_healed(&mut state, 1, true);
         match &state.modal {
-            Some(Modal::Alert(alert)) => assert!(alert.message.contains("Repaired 1 entry that")),
+            Some(Modal::Alert(alert)) => assert!(alert.message.contains("Repaired 1 entry with")),
+            other => panic!("expected an alert, got {other:?}"),
+        }
+    }
+
+    /// A read-only open has nowhere to write the repair, so the notice must not
+    /// promise a save.
+    #[test]
+    fn note_healed_drops_the_save_promise_without_a_target() {
+        let mut state = TreeState::new(Node::new("Root"));
+        note_healed(&mut state, 2, false);
+        match &state.modal {
+            Some(Modal::Alert(alert)) => {
+                assert!(!alert.message.contains("saving"));
+                assert!(alert.message.contains("Your data is unchanged"));
+            }
             other => panic!("expected an alert, got {other:?}"),
         }
     }
@@ -375,7 +387,7 @@ mod tests {
     #[test]
     fn note_healed_is_a_noop_when_nothing_was_healed() {
         let mut state = TreeState::new(Node::new("Root"));
-        note_healed(&mut state, 0);
+        note_healed(&mut state, 0, true);
         assert!(!state.modified);
         assert!(state.modal.is_none());
     }
@@ -388,7 +400,7 @@ mod tests {
         twin.id = root_id;
         root.add_child(twin);
 
-        let state = heal_into_tree(root);
+        let state = heal_into_tree(root, true);
 
         assert!(state.root.ids_are_unique());
         assert_eq!(state.root.id, root_id); // keep-first
@@ -402,7 +414,7 @@ mod tests {
         let root = Node::with_children("Root", vec![Node::new("A")]);
         let id = root.id;
 
-        let state = heal_into_tree(root);
+        let state = heal_into_tree(root, true);
 
         assert!(state.root.ids_are_unique());
         assert_eq!(state.root.id, id);
